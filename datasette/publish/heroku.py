@@ -20,44 +20,14 @@ def publish_subcommand(publish):
         default="datasette",
         help="Application name to use when deploying",
     )
-    def heroku(
-        files,
-        metadata,
-        extra_options,
-        branch,
-        template_dir,
-        plugins_dir,
-        static,
-        install,
-        version_note,
-        title,
-        license,
-        license_url,
-        source,
-        source_url,
-        name,
-    ):
-        fail_if_publish_binary_not_installed(
-            "heroku", "Heroku", "https://cli.heroku.com"
-        )
-
-        # Check for heroku-builds plugin
-        plugins = [
-            line.split()[0] for line in check_output(["heroku", "plugins"]).splitlines()
-        ]
-        if b"heroku-builds" not in plugins:
-            click.echo(
-                "Publishing to Heroku requires the heroku-builds plugin to be installed."
-            )
-            click.confirm(
-                "Install it? (this will run `heroku plugins:install heroku-builds`)",
-                abort=True,
-            )
-            call(["heroku", "plugins:install", "heroku-builds"])
+    def heroku(files, metadata, extra_options, branch, template_dir,
+        plugins_dir, static, install, version_note, title, license, license_url,
+        source, source_url, name):
+        """Deploy Datasette application to Heroku"""
+        fail_if_publish_binary_not_installed("heroku")
 
         with temporary_heroku_directory(
             files,
-            name,
             metadata,
             extra_options,
             branch,
@@ -66,34 +36,29 @@ def publish_subcommand(publish):
             static,
             install,
             version_note,
-            {
-                "title": title,
-                "license": license,
-                "license_url": license_url,
-                "source": source,
-                "source_url": source_url,
-            },
-        ):
-            app_name = None
-            if name:
-                # Check to see if this app already exists
-                list_output = check_output(["heroku", "apps:list", "--json"]).decode(
-                    "utf8"
-                )
-                apps = json.loads(list_output)
+            title,
+            license,
+            license_url,
+            source,
+            source_url,
+        ) as heroku_dir:
+            # Create a new Heroku app or use an existing one
+            try:
+                app_name = check_output(["heroku", "create", name]).decode("utf-8").strip()
+            except Exception:
+                # If app already exists, just use the specified name
+                app_name = name
 
-                for app in apps:
-                    if app["name"] == name:
-                        app_name = name
-                        break
+            # Set Python buildpack
+            call(["heroku", "buildpacks:set", "heroku/python", "-a", app_name])
 
-            if not app_name:
-                # Create a new app
-                cmd = ["heroku", "apps:create"]
-                if name:
-                    cmd.append(name)
-                cmd.append("--json")
-                create_output = check_output(cmd).decode("utf8")
-                app_name = json.loads(create_output)["name"]
+            # Deploy to Heroku
+            call(["heroku", "git:remote", "-a", app_name])
+            call(["git", "add", "."], cwd=heroku_dir)
+            call(["git", "commit", "-m", "Datasette deployment"], cwd=heroku_dir)
+            call(["git", "push", "heroku", "master"], cwd=heroku_dir)
 
-            call(["heroku", "builds:create", "-a", app_name])
+            # Open the deployed application
+            call(["heroku", "open", "-a", app_name])
+
+            click.echo(f"Deployed to: https://{app_name}.herokuapp.com")
