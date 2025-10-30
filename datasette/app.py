@@ -222,25 +222,23 @@ class Datasette:
         return self.get_table_definition(database_name, view, 'view')
 
     def asset_urls(self, key):
-        # Flatten list-of-lists from plugins:
-        seen_urls = set()
-        for url_or_dict in itertools.chain(
-            itertools.chain.from_iterable(getattr(pm.hook, key)()),
-            (self.metadata.get(key) or [])
-        ):
-            if isinstance(url_or_dict, dict):
-                url = url_or_dict["url"]
-                sri = url_or_dict.get("sri")
-            else:
-                url = url_or_dict
-                sri = None
-            if url in seen_urls:
-                continue
-            seen_urls.add(url)
-            if sri:
-                yield {"url": url, "sri": sri}
-            else:
-                yield {"url": url}
+        """
+        Retrieve asset URLs from metadata, supporting both global and per-database URLs
+    
+        :param key: The metadata key to look up (e.g. "extra_css_urls" or "extra_js_urls")
+        :return: A list of URLs
+        """
+        # Check global metadata first
+        global_urls = self.metadata.get(key, [])
+    
+        # Collect per-database URLs
+        database_urls = []
+        for database_name in self.inspect().keys():
+            database_metadata = self.metadata.get("databases", {}).get(database_name, {})
+            database_urls.extend(database_metadata.get(key, []))
+    
+        # Combine and return unique URLs
+        return list(dict.fromkeys(global_urls + database_urls))
 
     def extra_css_urls(self):
         return self.asset_urls("extra_css_urls")
